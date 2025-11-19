@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub Contributions Extractor</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #0d1117;
+            color: #c9d1d9;
+        }
+        .container {
+            background: #161b22;
+            border-radius: 6px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid #30363d;
+        }
+        h1 {
+            color: #58a6ff;
+        }
+        textarea {
+            width: 100%;
+            min-height: 200px;
+            background: #0d1117;
+            color: #c9d1d9;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        button {
+            background: #238636;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #2ea043;
+        }
+        .output {
+            background: #0d1117;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #30363d;
+            white-space: pre-wrap;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background: #0d1117;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #30363d;
+        }
+        .stat-value {
+            font-size: 32px;
+            font-weight: bold;
+            color: #58a6ff;
+        }
+        .stat-label {
+            color: #8b949e;
+            font-size: 14px;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🎯 GitHub Contributions Extractor</h1>
+
+    <div class="container">
+        <h2>Instructions</h2>
+        <ol>
+            <li>Go to your GitHub profile contributions page</li>
+            <li>Right-click on the contributions graph area</li>
+            <li>Select "Inspect" or "Inspect Element"</li>
+            <li>Find the <code>&lt;div class="js-yearly-contributions"&gt;</code> element</li>
+            <li>Right-click on it and select "Copy" → "Copy outerHTML"</li>
+            <li>Paste it in the textarea below</li>
+            <li>Click "Extract Contributions"</li>
+        </ol>
+    </div>
+
+    <div class="container">
+        <h2>Paste HTML Here</h2>
+        <textarea id="htmlInput" placeholder="Paste your GitHub contributions HTML here..."></textarea>
+        <br>
+        <button onclick="extractAndDisplay()">Extract Contributions</button>
+        <button onclick="downloadJSON()">Download JSON</button>
+        <button onclick="clearAll()">Clear</button>
+    </div>
+
+    <div class="container" id="statsContainer" style="display:none;">
+        <h2>📊 Statistics</h2>
+        <div class="stats" id="stats"></div>
+    </div>
+
+    <div class="container" id="outputContainer" style="display:none;">
+        <h2>📝 JSON Output</h2>
+        <div class="output" id="output"></div>
+    </div>
+
+    <script>
+        let extractedData = null;
+
+        function extractContributions(htmlString) {
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(htmlString, 'text/html');
+            const contributionCells = doc.querySelectorAll('td[data-date]');
+            const contributions = [];
+
+            contributionCells.forEach(cell => {
+                const date = cell.getAttribute('data-date');
+                const level = parseInt(cell.getAttribute('data-level'), 10);
+                const cellId = cell.getAttribute('id');
+                const tooltip = doc.querySelector(`tool-tip[for="${cellId}"]`);
+
+                let count = 0;
+                if (tooltip) {
+                    const tooltipText = tooltip.textContent.trim();
+                    if (tooltipText.startsWith('No contributions')) {
+                        count = 0;
+                    } else {
+                        const match = tooltipText.match(/^(\d+)\s+contribution/);
+                        if (match) {
+                            count = parseInt(match[1], 10);
+                        }
+                    }
+                }
+
+                contributions.push({
+                    date: date,
+                    count: count,
+                    level: level
+                });
+            });
+
+            contributions.sort((a, b) => new Date(a.date) - new Date(b.date));
+            return contributions;
+        }
+
+        function calculateStats(contributions) {
+            const totalContributions = contributions.reduce((sum, day) => sum + day.count, 0);
+            const daysWithContributions = contributions.filter(day => day.count > 0).length;
+            const maxContributions = Math.max(...contributions.map(day => day.count));
+            const avgContributions = (totalContributions / contributions.length).toFixed(2);
+
+            // Find longest streak
+            let currentStreak = 0;
+            let longestStreak = 0;
+            contributions.forEach(day => {
+                if (day.count > 0) {
+                    currentStreak++;
+                    longestStreak = Math.max(longestStreak, currentStreak);
+                } else {
+                    currentStreak = 0;
+                }
+            });
+
+            return {
+                totalContributions,
+                daysWithContributions,
+                totalDays: contributions.length,
+                maxContributionsInDay: maxContributions,
+                averageContributionsPerDay: parseFloat(avgContributions),
+                longestStreak,
+                dateRange: {
+                    from: contributions[0]?.date,
+                    to: contributions[contributions.length - 1]?.date
+                }
+            };
+        }
+
+        function displayStats(stats) {
+            const statsContainer = document.getElementById('stats');
+            statsContainer.innerHTML = `
+                <div class="stat-card">
+                    <div class="stat-value">${stats.totalContributions.toLocaleString()}</div>
+                    <div class="stat-label">Total Contributions</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${stats.daysWithContributions}</div>
+                    <div class="stat-label">Active Days</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${stats.maxContributionsInDay}</div>
+                    <div class="stat-label">Max in One Day</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${stats.averageContributionsPerDay}</div>
+                    <div class="stat-label">Average Per Day</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${stats.longestStreak}</div>
+                    <div class="stat-label">Longest Streak (days)</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${stats.totalDays}</div>
+                    <div class="stat-label">Total Days</div>
+                </div>
+            `;
+            document.getElementById('statsContainer').style.display = 'block';
+        }
+
+        function extractAndDisplay() {
+            const htmlInput = document.getElementById('htmlInput').value;
+
+            if (!htmlInput.trim()) {
+                alert('Please paste the HTML content first!');
+                return;
+            }
+
+            try {
+                const contributions = extractContributions(htmlInput);
+                const stats = calculateStats(contributions);
+
+                extractedData = {
+                    metadata: {
+                        extractedAt: new Date().toISOString(),
+                        dateRange: stats.dateRange
+                    },
+                    statistics: stats,
+                    contributions: contributions
+                };
+
+                // Display statistics
+                displayStats(stats);
+
+                // Display JSON
+                document.getElementById('output').textContent = JSON.stringify(extractedData, null, 2);
+                document.getElementById('outputContainer').style.display = 'block';
+
+                alert(`✅ Successfully extracted ${contributions.length} days of contributions!`);
+            } catch (error) {
+                alert('❌ Error parsing HTML: ' + error.message);
+                console.error(error);
+            }
+        }
+
+        function downloadJSON() {
+            if (!extractedData) {
+                alert('Please extract contributions first!');
+                return;
+            }
+
+            const jsonString = JSON.stringify(extractedData, null, 2);
+            const blob = new Blob([jsonString], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `github-contributions-${new Date().toISOString().split('T')[0]}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function clearAll() {
+            document.getElementById('htmlInput').value = '';
+            document.getElementById('output').textContent = '';
+            document.getElementById('statsContainer').style.display = 'none';
+            document.getElementById('outputContainer').style.display = 'none';
+            extractedData = null;
+        }
+    </script>
+</body>
+</html>
